@@ -8,10 +8,12 @@ binning) comes from [SP2TExtra.jl](https://github.com/lanceXwq/SP2TExtra.jl).
 
 The design goal is **reusability through drivers, not configuration through a
 monolith**: when an experiment departs from vanilla SP2T usage (a non-standard PSF, a
-different prior, extra moves via multiple dispatch), you copy
-[`examples/custom_driver.jl`](examples/custom_driver.jl), swap the one block that
-differs, and keep everything else — including provenance, which records the script
-itself alongside the parameters.
+different prior, extra moves via multiple dispatch — but also a different run structure
+or saving scheme), you copy
+[`examples/custom_driver.jl`](examples/custom_driver.jl), edit what differs, and keep
+everything else — including provenance, which records the script itself alongside the
+parameters. Drivers worth keeping around live in
+[`examples/drivers/`](examples/drivers/).
 
 ## Quick start
 
@@ -45,7 +47,7 @@ darkcounts = "darkcounts.jld2"            # or a scalar (photons / s / um^2)
 n_iters = 100000
 
 [priors]
-diffusion_coeff_guess = 0.5               # um^2 / s
+diffusion_coeff_guess = 0.5               # um^2 / s; omit to estimate it from the track guess
 brightness_guess = 1e4                    # photons / s
 tracks_guess_path = "tracks/Enzyme3h_Tracks.xml"
 
@@ -60,7 +62,11 @@ design**, so your driver can read its own knobs from the same file with
 
 ## The driver pattern
 
-The vanilla path is literally this sequence; a custom driver copies it and edits step 3:
+The vanilla path is literally this sequence; a custom driver copies it and edits
+whatever the experiment needs. The model block (3) is the most common edit, but the run
+itself (4 — e.g. staged sampling: nonparametric exploration, then a parametric finish)
+and the saving (5 — e.g. dropping the per-run script/TOML copies when a sweep writes
+thousands of result directories) are just as much yours:
 
 ```julia
 using SP2T, SP2TExtra, SP2TWorkflows
@@ -114,10 +120,11 @@ Top-level: `FloatType` ("Float32" default | "Float64"), **`frames_path`** (requi
 | | `size_limit` | 1000 | saved-chain cap; see `check_chain_schedule` |
 | | `parametric` | `false` | `true` fixes the emitter count at the guess count |
 | | `max_n_tracks` | guess+3 or ×1.1 | candidate cap (nonparametric); 10 with no guess |
-| | `batchsizes` | `[1]` | one chain per entry (SPAD only) |
+| | `batchsize` | 1 | binary frames summed per SPAD readout |
+| | `batchsizes` | — | array alternative: a sweep, one chain per entry (vanilla path; SPAD only) |
 | | `backend` | `"gpu"` | or `"cpu"` |
 | | `annealing_T0`, `annealing_horizon`, `annealing_order` | off, `n_iters ÷ 5`, 2 | likelihood tempering via `SP2T.PolynomialAnnealing`; off unless `T0 > 1` |
-| `[priors]` | `diffusion_coeff_guess` | **required** | um²/s → MSD guess `2·D·period·batchsize` |
+| `[priors]` | `diffusion_coeff_guess` | estimated from the guess | um²/s → MSD guess `2·D·period·batchsize`; defaults to a lag-1 MSD estimate from the track guess (**required** when there is none) |
 | | `brightness_guess` | **required** | photons/s from one emitter |
 | | `msd_prior`, `msd_fixed` | `[2, 1e-5]`, `false` | InverseGamma; **inferred by default** |
 | | `brightness_prior`, `brightness_proposal`, `brightness_fixed` | `[1, 1]`, `[10, 1]`, `false` | Gamma prior, Beta multiplicative-walk proposal (default ≈ ±10% steps; SP2T's own (1, 10) default jumps ~10× and freezes); **inferred by default** |
@@ -133,8 +140,11 @@ Top-level: `FloatType` ("Float32" default | "Float64"), **`frames_path`** (requi
 
 `[simulation]` keys for `execute_simulation` are in that function's docstring.
 
-**2D vs 3D**: give a 3-column guess (or set `tracking.dimensions = 3` with no guess)
-and everything — PSF, priors, track state — follows.
+**2D vs 3D**: give a 3-column guess (or set `tracking.dimensions = 3`) and everything —
+PSF, priors, track state — follows. A 2D guess still works for 3D inference: with
+`tracking.dimensions = 3`, a 2-column `.jld2` guess is padded with z = 0, and a
+TrackMate export (which always carries z, 0 for 2D data) starts the 3D run in the focal
+plane.
 
 **TrackMate guesses**: SP2T requires every guess track to cover all frames NaN-free.
 Fragmented tracks below `guess_min_coverage` are dropped, survivors are
@@ -170,7 +180,7 @@ Pre-run:
 - `tune_step_size("config.toml"; steps = [0.005, 0.01, 0.02, 0.04])` — short pilot
   chains sweeping `track_perturbation_size`, reporting pooled MH acceptance. SP2T uses
   a *fixed* step and only records acceptance counts, so this is how a production value
-  gets chosen. Aim for ~0.25–0.45 with a motion model, ~0.10–0.20 without one.
+  gets chosen. Aim for ~0.25–0.45.
 
 Post-run (`run_diagnostics`, called automatically by the vanilla path):
 - acceptance ratios of every move (positions, identity swap, brightness, and the

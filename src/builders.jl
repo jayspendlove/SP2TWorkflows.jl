@@ -116,12 +116,31 @@ function build_msd(::Type{T}, camera::CameraParams, batchsize::Integer;
     )
 end
 
-build_msd(cfg::RunConfig, camera::CameraParams, batchsize::Integer) = build_msd(
-    cfg.float_type, camera, batchsize;
-    diffusion_coeff_guess = Float64(config_require(cfg, "priors.diffusion_coeff_guess")),
-    prior = config_get(cfg, "priors.msd_prior", [2, 1e-5]),
-    fixed = Bool(config_get(cfg, "priors.msd_fixed", false)),
-)
+"""
+    build_msd(cfg, camera, batchsize; guess_tracks = nothing)
+
+Config-reading form. `priors.diffusion_coeff_guess` may be omitted when a real track
+guess is passed as `guess_tracks` (at the run's batched time base): the guess is then
+seeded by `estimate_diffusion` (lag-1 MSD of the guess), printed, and recorded in the
+effective parameters. With neither, the key is required.
+"""
+function build_msd(cfg::RunConfig, camera::CameraParams, batchsize::Integer;
+    guess_tracks::Union{Nothing,AbstractArray{<:Real,3}} = nothing)
+    D = config_get(cfg, "priors.diffusion_coeff_guess", nothing)
+    if D === nothing
+        guess_tracks === nothing && error(
+            "`priors.diffusion_coeff_guess` is required when there is no track guess to estimate it from.")
+        D = estimate_diffusion(guess_tracks, camera.period * batchsize)
+        @info "priors.diffusion_coeff_guess not set; using $(round(D, sigdigits = 3)) um²/s " *
+              "estimated from the track guess (lag-1 MSD)."
+        config_used!(cfg, "priors.diffusion_coeff_guess", D)
+    end
+    return build_msd(cfg.float_type, camera, batchsize;
+        diffusion_coeff_guess = Float64(D),
+        prior = config_get(cfg, "priors.msd_prior", [2, 1e-5]),
+        fixed = Bool(config_get(cfg, "priors.msd_fixed", false)),
+    )
+end
 
 """
     build_tracks(T, camera, guess; max_ntracks, perturbation = camera.pixel_size / 5,

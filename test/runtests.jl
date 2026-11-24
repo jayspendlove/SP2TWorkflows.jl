@@ -111,6 +111,22 @@ end
     badpath = joinpath(tmp, "bad_tracks.jld2")
     jldsave(badpath; tracks = [1.0 NaN; 2.0 3.0;;;])
     @test_throws ErrorException load_track_guess(badpath; nframes = 2, dims = 2)
+
+    # 3D inference from a 2D guess: TrackMate z (always exported, 0 for 2D data) and
+    # zero-padded 2-column jld2 guesses both come back as z = 0
+    g3, _ = load_track_guess(xml; nframes = 10, dims = 3, batchsize = 2, min_coverage = 0.5)
+    @test size(g3) == (10, 3, 1) && all(iszero, view(g3, :, 3, :))
+    flatpath = joinpath(tmp, "flat_tracks.jld2")
+    jldsave(flatpath; tracks = ones(4, 2, 2))
+    gpad, _ = load_track_guess(flatpath; nframes = 4, dims = 3)
+    @test size(gpad) == (4, 3, 2) && all(iszero, view(gpad, :, 3, :))
+
+    # lag-1 D estimate: per-coordinate steps of ±s give MSD s^2 = 2 D dt exactly
+    s, dt = 0.02, 1e-3
+    walk = cumsum(repeat([s, -s], 50))
+    gd = reshape([walk walk], 100, 2, 1)
+    @test estimate_diffusion(gd, dt) ≈ s^2 / (2dt)
+    @test_throws ErrorException estimate_diffusion(zeros(10, 2, 1), dt) # never moves
 end
 
 @testset "builders" begin
@@ -210,7 +226,7 @@ end
     eff = TOML.parsefile(res.effective_parameters_path)
     @test eff["priors"]["brightness_proposal"] == [10, 1]
     @test eff["priors"]["msd_fixed"] == false
-    @test eff["inference"]["batchsizes"] == [1]
+    @test eff["inference"]["batchsize"] == 1
     @test haskey(eff, "camera") # inlined, usable as camera_params_path
 
     # the bundle reloads and brightness/msd actually moved (inferred by default)

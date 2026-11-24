@@ -24,7 +24,8 @@ export RunConfig, load_config, config_get, config_require, config_haskey,
 # camera
 export CameraParams, load_camera, load_darkcounts
 # data loading
-export load_frames, load_track_guess, synthesize_guess, validate_inputs, fillgaps!
+export load_frames, load_track_guess, synthesize_guess, validate_inputs, fillgaps!,
+    estimate_diffusion
 # builders
 export backend_array, build_detector, build_psf, build_brightness, build_msd,
     build_tracks, build_annealing

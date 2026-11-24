@@ -51,7 +51,9 @@ function infer_batch(prepared, batchsize::Integer; save_dir::AbstractString,
     detector = build_detector(T, camera, prepared.darkcounts, frames, Int(batchsize); backend = backend)
     psf = build_psf(T, camera; dims = size(guess, 2))
     brightness = build_brightness(cfg, camera, psf)
-    msd = build_msd(cfg, camera, Int(batchsize))
+    # a synthesized guess carries no motion information to estimate D from
+    real_guess = prepared.guess_info.ntracks_found > 0 ? guess : nothing
+    msd = build_msd(cfg, camera, Int(batchsize); guess_tracks = real_guess)
     tracks = build_tracks(cfg, camera, guess; parametric = parametric, backend = backend)
     annealing = build_annealing(cfg, n_iters)
 
@@ -77,12 +79,20 @@ function infer_batch(prepared, batchsize::Integer; save_dir::AbstractString,
         tracks = tracks, msd = msd, brightness = brightness, detector = detector, psf = psf)
 end
 
+# The usual run sets scalar `inference.batchsize`; a batchsize sweep (one chain per
+# entry) sets the array `inference.batchsizes` instead, which wins when both exist.
+_batchsizes(cfg::RunConfig) =
+    config_haskey(cfg, "inference.batchsizes") ?
+    Int.(collect(config_require(cfg, "inference.batchsizes"))) :
+    [Int(config_get(cfg, "inference.batchsize", 1))]
+
 """
     execute_inference(toml_path; overrides = NamedTuple(), backend = nothing,
                       script = nothing, verbose = true) -> NamedTuple
 
-The vanilla TOML-in, chains-out inference run: prepare, inspect, run one chain per
-`inference.batchsizes` entry, save bundles + diagnostics + provenance. `backend`
+The vanilla TOML-in, chains-out inference run: prepare, inspect, run one chain at
+`inference.batchsize` (or one per `inference.batchsizes` entry for a sweep), save
+bundles + diagnostics + provenance. `backend`
 overrides `inference.backend` ("gpu" by default); pass `script = @__FILE__` from a
 wrapper script so the provenance copies it. Custom experiments should copy
 examples/custom_driver.jl instead of extending this function.
@@ -98,7 +108,7 @@ function execute_inference(toml_path::AbstractString = "inference.toml";
     n_iters = Int(config_require(cfg, "inference.n_iters"))
     size_limit = Int(config_get(cfg, "inference.size_limit", 1000))
     parametric = Bool(config_get(cfg, "inference.parametric", false))
-    batchsizes = Int.(collect(config_get(cfg, "inference.batchsizes", [1])))
+    batchsizes = _batchsizes(cfg)
     isempty(batchsizes) && error("`inference.batchsizes` must contain at least one batchsize.")
     all(>(0), batchsizes) || error("All `inference.batchsizes` values must be positive.")
     prepared.prebinned && length(batchsizes) != 1 && error(
@@ -182,7 +192,7 @@ function continue_inference(result_dir::AbstractString, n_additional_iters::Inte
     previous_n_iters = Int(config_require(cfg, "inference.n_iters"))
     updated_n_iters = previous_n_iters + Int(n_additional_iters)
     continued_parametric = something(parametric, Bool(config_get(cfg, "inference.parametric", false)))
-    batchsizes = Int.(collect(config_get(cfg, "inference.batchsizes", [1])))
+    batchsizes = _batchsizes(cfg)
 
     @info "Continuing inference" result_dir = save_dir previous_n_iters n_additional_iters parametric = continued_parametric
 

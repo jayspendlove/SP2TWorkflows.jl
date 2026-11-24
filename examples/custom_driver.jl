@@ -3,15 +3,19 @@
 #
 #   julia --project=<this package or your own env> custom_driver.jl <config.toml>
 #
-# Copy this file next to your experiment, rename it, and edit the marked block.
-# The philosophy: the TOML carries the standard knobs (and any keys you invent,
-# read with `config_get` -- unknown keys are always legal); the SCRIPT carries the
-# experiment's physics. Both are copied into every result directory by
-# `save_run_provenance`, so a saved run always records exactly what produced it.
+# Copy this file next to your experiment, rename it, and edit what the experiment
+# needs. The model block (step 3) is the most common edit, but every step is
+# yours: the run itself (step 4 -- e.g. staged sampling, nonparametric exploration
+# then a parametric finish) and the saving (step 5 -- e.g. skip the script/TOML
+# copies when a sweep writes thousands of result directories) get edited almost
+# as often. The philosophy: the TOML carries the standard knobs (and any keys you
+# invent, read with `config_get` -- unknown keys are always legal); the SCRIPT
+# carries the experiment's physics. Both are copied into every result directory
+# by `save_run_provenance`, so a saved run always records exactly what produced it.
 #
 # The vanilla path (`execute_inference`) is this same sequence with nothing
 # swapped out -- when your experiment stops being standard, start here instead of
-# extending SP2TWorkflows.
+# extending SP2TWorkflows. Real drivers worth keeping live in examples/drivers/.
 # ============================================================================
 
 using SP2T
@@ -35,7 +39,9 @@ function run(toml_path::AbstractString; backend = nothing)
     n_iters = Int(config_require(cfg, "inference.n_iters"))
     size_limit = Int(config_get(cfg, "inference.size_limit", 1000))
     parametric = Bool(config_get(cfg, "inference.parametric", false))
-    batchsize = Int(config_get(cfg, "inference.batchsizes", [1])[1])
+    batchsize = Int(config_get(cfg, "inference.batchsize", 1)) # sweeps over several
+    # batchsizes (`inference.batchsizes`, an array) are a vanilla-path feature;
+    # a custom driver runs the one batchsize it is asked for.
 
     # -- 2. Look before you run ----------------------------------------------
     inspect_inputs(prepared)
@@ -43,19 +49,23 @@ function run(toml_path::AbstractString; backend = nothing)
 
     # -- 3. Build the SP2T model ----------------------------------------------
     # >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
-    # THE BLOCK TO EDIT. Each builder is independent; replace exactly the one
-    # your experiment changes with a direct SP2T constructor (or your own type +
-    # multiple dispatch on SP2T's update functions). Example: beads on a piezo
-    # stage have a non-standard PSF, so build_psf is the one line to swap.
+    # THE MOST COMMONLY EDITED BLOCK. Each builder is independent; replace
+    # exactly the one your experiment changes with a direct SP2T constructor (or
+    # your own type + multiple dispatch on SP2T's update functions). Example:
+    # beads on a piezo stage have a non-standard PSF, so build_psf is the one
+    # line to swap. (Steps 4 and 5 are just as editable when the RUN or the
+    # SAVING is what differs -- see examples/drivers/.)
     bin_b = prepared.prebinned ? 1 : batchsize
     frames = backend_array(backend,
         bin_b == 1 ? UInt16.(prepared.frames) : binframes(prepared.frames, bin_b))
     guess = bin_b == 1 ? prepared.guess : T.(bintracks(prepared.guess, bin_b))
+    real_guess = prepared.guess_info.ntracks_found > 0 ? guess : nothing
 
     detector = build_detector(T, camera, prepared.darkcounts, frames, batchsize; backend)
     psf = build_psf(T, camera; dims = size(guess, 2))
     brightness = build_brightness(cfg, camera, psf)           # inferred by default
-    msd = build_msd(cfg, camera, batchsize)                   # inferred by default
+    msd = build_msd(cfg, camera, batchsize;                   # inferred by default;
+        guess_tracks = real_guess)                            # D guess from the track if unset
     tracks = build_tracks(cfg, camera, guess; parametric, backend)
     annealing = build_annealing(cfg, n_iters)                 # off unless annealing_T0 > 1
     # <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<

@@ -337,11 +337,8 @@ end
 Sweep `priors.track_perturbation_size` with short pilot chains and report the pooled MH
 acceptance ratio per step, so production configs carry a step that actually mixes. Each
 iteration makes one accept/reject decision per frame, so a couple of thousand
-iterations pins the ratio down.
-
-Target bands: ~0.25–0.45 with a motion model (near-Gaussian per-frame target, standard
-optimal scaling); ~0.10–0.20 without one (multimodal target: good mixing needs large,
-mostly-rejected jumps -- tuning to a "healthy" 35% leaves the chain stuck in one mode).
+iterations pins the ratio down. Target band: ~0.25–0.45 (standard random-walk
+Metropolis scaling).
 
 Pass a custom driver's `execute` (same signature as `execute_inference`) to tune it
 instead. Pilot chains go to `<config dir>/tuning_runs` unless `output_dir` is given;

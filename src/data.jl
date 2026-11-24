@@ -99,12 +99,13 @@ end
 Load an initial track guess as a dense `(nframes, dims, ntracks)` array in micrometers.
 
 - `.jld2`: key "tracks", used as stored (must be NaN-free; a 3-column array is sliced
-  to `dims` columns).
+  to `dims` columns, and a 2-column array with `dims = 3` is padded with z = 0).
 - TrackMate `.xml`: parsed with `SP2TExtra.xml2tracks` at `batchsize` (the temporal
   binning TrackMate ran at, in units of the frames being loaded), giving NaN-gapped
   tracks. Tracks covering less than `min_coverage` of the frames are dropped
   (TrackMate tracks are often fragmented -- bin coarser to get consistent tracks);
-  survivors are made NaN-free with `fillgaps!`.
+  survivors are made NaN-free with `fillgaps!`. A 2D export carries z = 0 on every
+  detection, so `dims = 3` starts 3D inference from the 2D guess in the focal plane.
 
 `origin_shift` (micrometers) is subtracted from x/y: when the frames are an ROI crop,
 TrackMate's full-frame coordinates must be shifted into the ROI's frame, i.e.
@@ -133,6 +134,9 @@ function load_track_guess(path::AbstractString; nframes::Integer, dims::Integer 
         ndims(stored) == 3 || error("`tracks` in $path must be a 3D (frames × dims × tracks) array.")
         size(stored, 1) == nframes || error(
             "`tracks` in $path has $(size(stored, 1)) frames; expected $nframes.")
+        if size(stored, 2) == 2 && dims == 3 # 2D guess, 3D inference: start in the focal plane
+            stored = cat(stored, zeros(eltype(stored), size(stored, 1), 1, size(stored, 3)); dims = 2)
+        end
         size(stored, 2) >= dims || error(
             "`tracks` in $path has $(size(stored, 2)) coordinates; $dims requested.")
         guess = float(stored[:, 1:dims, :])
@@ -178,6 +182,32 @@ function load_track_guess(cfg::RunConfig; nframes::Integer, pixel_size::Real)
         origin_shift = shift,
         float_type = cfg.float_type,
     )
+end
+
+"""
+    estimate_diffusion(guess, dt) -> D̂ in um²/s
+
+Crude lag-1 estimate of the diffusion coefficient from a `(frames × dims × tracks)`
+track guess whose frame interval is `dt` seconds: the mean squared per-coordinate
+increment over x and y (z is excluded -- it is often a zero pad), divided by `2 dt`.
+Localization error inflates it and gap filling deflates it, so this is a seed for
+`build_msd`, not a measurement; the posterior does the measuring.
+"""
+function estimate_diffusion(guess::AbstractArray{<:Real,3}, dt::Real)
+    size(guess, 1) >= 2 || error("Cannot estimate a diffusion coefficient from a single-frame guess.")
+    dt > 0 || error("`dt` must be positive.")
+    s, n = 0.0, 0
+    for k in axes(guess, 3), d in 1:min(2, size(guess, 2))
+        x = view(guess, :, d, k)
+        for i in 2:length(x)
+            s += abs2(Float64(x[i]) - Float64(x[i-1]))
+            n += 1
+        end
+    end
+    D = s / n / (2dt)
+    D > 0 || error("The track guess never moves, so no diffusion coefficient can be " *
+                   "estimated from it; set priors.diffusion_coeff_guess explicitly.")
+    return D
 end
 
 """
