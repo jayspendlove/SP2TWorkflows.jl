@@ -64,7 +64,9 @@ end
 function _git_describe(dir::AbstractString)
     try
         sha = readchomp(pipeline(`git -C $dir rev-parse --short HEAD`; stderr = devnull))
-        dirty = isempty(readchomp(pipeline(`git -C $dir status --porcelain`; stderr = devnull))) ? "" : " (dirty)"
+        # -uno: only tracked files can make the running code differ from the SHA (a new
+        # source file only takes effect through an `include` edit, which is tracked)
+        dirty = isempty(readchomp(pipeline(`git -C $dir status --porcelain -uno`; stderr = devnull))) ? "" : " (dirty)"
         return sha * dirty
     catch
         return "git state unavailable"
